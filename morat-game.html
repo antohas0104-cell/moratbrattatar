@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Морат: Казанский капитал</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      color: #fff7dc;
+      font-family: Arial, sans-serif;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(214, 167, 58, .25), transparent 28%),
+        radial-gradient(circle at 90% 80%, rgba(20, 97, 63, .28), transparent 30%),
+        #130d08;
+    }
+
+    .shell {
+      width: min(100vw, 1280px);
+      height: min(100vh, 720px);
+      position: relative;
+      border: 3px solid #d6a73a;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, .42);
+      background: #000;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      image-rendering: auto;
+    }
+
+    .mobile-controls {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 14px;
+      display: none;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .pad, .action {
+      pointer-events: auto;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .pad {
+      display: grid;
+      grid-template-columns: repeat(3, 48px);
+      grid-template-rows: repeat(3, 48px);
+      gap: 6px;
+    }
+
+    .pad button, .action button {
+      border: 2px solid #17110b;
+      border-radius: 8px;
+      background: rgba(255, 248, 231, .86);
+      color: #17110b;
+      font-weight: 900;
+      font-size: 18px;
+      box-shadow: 4px 4px 0 rgba(0, 0, 0, .45);
+    }
+
+    .pad button:active, .action button:active {
+      transform: translate(3px, 3px);
+      box-shadow: 1px 1px 0 rgba(0, 0, 0, .45);
+    }
+
+    .pad .up { grid-column: 2; grid-row: 1; }
+    .pad .left { grid-column: 1; grid-row: 2; }
+    .pad .right { grid-column: 3; grid-row: 2; }
+    .pad .down { grid-column: 2; grid-row: 3; }
+
+    .action {
+      display: grid;
+      align-content: end;
+    }
+
+    .action button {
+      width: 118px;
+      height: 58px;
+      background: #d6a73a;
+    }
+
+    @media (max-width: 760px), (max-height: 620px) {
+      body { place-items: start; }
+      .shell {
+        width: 100vw;
+        height: 100vh;
+        border: 0;
+        border-radius: 0;
+      }
+      .mobile-controls { display: flex; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <canvas id="game" width="1280" height="720" aria-label="Игра Морат: Казанский капитал"></canvas>
+    <div class="mobile-controls" aria-hidden="true">
+      <div class="pad">
+        <button class="up" data-key="ArrowUp">↑</button>
+        <button class="left" data-key="ArrowLeft">←</button>
+        <button class="right" data-key="ArrowRight">→</button>
+        <button class="down" data-key="ArrowDown">↓</button>
+      </div>
+      <div class="action">
+        <button data-key=" ">Старт</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const canvas = document.querySelector('#game');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const images = {
+      office: loadImage('brat-marat.jpg'),
+      yacht: loadImage('brat-marat-yacht.jpg'),
+      car: loadImage('brat-marat-car.jpg'),
+      dinner: loadImage('moratik.png')
+    };
+
+    const keys = new Set();
+    const rand = (min, max) => Math.random() * (max - min) + min;
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const dist = (a, b, c, d) => Math.hypot(a - c, b - d);
+
+    let state = 'menu';
+    let player;
+    let items;
+    let enemies;
+    let particles;
+    let money;
+    let sabyr;
+    let timeLeft;
+    let combo;
+    let spawnTimer;
+    let enemyTimer;
+    let shake;
+    let message;
+    let last = performance.now();
+
+    const target = 1000000;
+
+    function loadImage(src) {
+      const img = new Image();
+      img.src = src;
+      return img;
+    }
+
+    function reset() {
+      player = { x: W / 2, y: H * .58, r: 32, speed: 390, face: 1 };
+      items = [];
+      enemies = [];
+      particles = [];
+      money = 0;
+      sabyr = 100;
+      timeLeft = 90;
+      combo = 0;
+      spawnTimer = .2;
+      enemyTimer = 1.1;
+      shake = 0;
+      message = 'Собирай активы, чай и таблицы. Избегай понтов и кредиток.';
+      state = 'play';
+    }
+
+    function startOrRestart() {
+      if (state !== 'play') reset();
+    }
+
+    function spawnItem() {
+      const types = [
+        { name: 'Актив', value: 42000, color: '#d6a73a', label: '₽', r: 22 },
+        { name: 'Чай', value: 18000, color: '#3db26d', label: 'Ч', r: 19 },
+        { name: 'Таблица', value: 58000, color: '#65b8ff', label: 'T', r: 23 },
+        { name: 'Чек', value: 27000, color: '#fff2bd', label: '✓', r: 19 }
+      ];
+      const t = types[Math.floor(Math.random() * types.length)];
+      items.push({
+        ...t,
+        x: rand(70, W - 70),
+        y: rand(125, H - 90),
+        life: rand(7, 10),
+        bob: rand(0, 10)
+      });
+    }
+
+    function spawnEnemy() {
+      const types = [
+        { name: 'Понты', damage: 18, color: '#c83228', label: '!' },
+        { name: 'Кредитка', damage: 25, color: '#6237c7', label: '₽' },
+        { name: 'x100 схема', damage: 34, color: '#ff7a22', label: 'x' }
+      ];
+      const t = types[Math.floor(Math.random() * types.length)];
+      const side = Math.floor(Math.random() * 4);
+      let x = -50, y = rand(90, H - 40);
+      if (side === 1) { x = W + 50; y = rand(90, H - 40); }
+      if (side === 2) { x = rand(0, W); y = -50; }
+      if (side === 3) { x = rand(0, W); y = H + 50; }
+      const angle = Math.atan2(player.y - y, player.x - x);
+      const speed = rand(165, 305) + money / target * 90;
+      enemies.push({
+        ...t,
+        x, y,
+        r: 25,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed
+      });
+    }
+
+    function addPopup(x, y, text, color) {
+      particles.push({ x, y, text, color, life: .8, max: .8 });
+    }
+
+    function update(dt) {
+      if (state !== 'play') return;
+
+      let dx = 0;
+      let dy = 0;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+      if (dx || dy) {
+        const len = Math.hypot(dx, dy);
+        player.x += dx / len * player.speed * dt;
+        player.y += dy / len * player.speed * dt;
+        if (dx) player.face = Math.sign(dx);
+      }
+      player.x = clamp(player.x, player.r + 10, W - player.r - 10);
+      player.y = clamp(player.y, 96, H - player.r - 18);
+
+      timeLeft -= dt;
+      spawnTimer -= dt;
+      enemyTimer -= dt;
+      shake = Math.max(0, shake - dt * 26);
+
+      if (spawnTimer <= 0) {
+        spawnItem();
+        spawnTimer = Math.max(.22, .82 - money / target * .34);
+      }
+      if (enemyTimer <= 0) {
+        spawnEnemy();
+        enemyTimer = Math.max(.36, 1.45 - money / target * .72);
+      }
+
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        it.life -= dt;
+        it.bob += dt * 5;
+        if (dist(player.x, player.y, it.x, it.y) < player.r + it.r) {
+          combo++;
+          const bonus = Math.min(combo * 2300, 30000);
+          const gain = it.value + bonus;
+          money += gain;
+          sabyr = Math.min(100, sabyr + 4);
+          addPopup(it.x, it.y, `+${gain.toLocaleString('ru-RU')} ₽`, it.color);
+          items.splice(i, 1);
+        } else if (it.life <= 0) {
+          items.splice(i, 1);
+        }
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        if (dist(player.x, player.y, e.x, e.y) < player.r + e.r) {
+          sabyr -= e.damage;
+          combo = 0;
+          shake = 13;
+          message = `${e.name} минусует сабыр. Брат, держи бюджет крепче.`;
+          addPopup(e.x, e.y, `-${e.damage} сабыр`, e.color);
+          enemies.splice(i, 1);
+        } else if (e.x < -90 || e.x > W + 90 || e.y < -90 || e.y > H + 90) {
+          enemies.splice(i, 1);
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        particles[i].life -= dt;
+        particles[i].y -= 45 * dt;
+        if (particles[i].life <= 0) particles.splice(i, 1);
+      }
+
+      if (money >= target) {
+        money = target;
+        state = 'win';
+        message = 'Миллион собран. Морат официально в байском режиме.';
+      }
+      if (sabyr <= 0) {
+        sabyr = 0;
+        state = 'lose';
+        message = 'Сабыр закончился. Понты съели бюджет.';
+      }
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        state = money >= target ? 'win' : 'lose';
+        if (state === 'lose') message = 'Время вышло. Миллион не собран, но мудрость осталась.';
+      }
+    }
+
+    function drawCover(img, alpha = 1) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (!img.complete || !img.naturalWidth) {
+        const g = ctx.createLinearGradient(0, 0, W, H);
+        g.addColorStop(0, '#261508');
+        g.addColorStop(1, '#145f3e');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+        return;
+      }
+      const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+    }
+
+    function currentBg() {
+      if (money > 720000) return images.yacht;
+      if (money > 430000) return images.car;
+      if (money > 190000) return images.dinner;
+      return images.office;
+    }
+
+    function roundedRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function draw() {
+      ctx.save();
+      if (shake > 0) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+      drawCover(currentBg());
+      ctx.fillStyle = 'rgba(0, 0, 0, .58)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+
+      drawHud();
+
+      if (state === 'menu') {
+        drawOverlay('МОРАТ: КАЗАНСКИЙ КАПИТАЛ', 'Собирай активы, чай и таблицы. Уворачивайся от понтов, кредиток и схем x100. Цель: 1 000 000 ₽ за 90 секунд.', 'SPACE или клик - начать');
+        return;
+      }
+
+      for (const it of items) drawItem(it);
+      for (const e of enemies) drawEnemy(e);
+      drawPlayer();
+      for (const p of particles) drawPopup(p);
+      drawMessage();
+
+      if (state === 'win') {
+        drawOverlay('МИЛЛИОН В КАРМАНЕ', 'Морат доволен: активы собраны, сабыр сохранен, понты под контролем.', 'SPACE или клик - еще раз');
+      } else if (state === 'lose') {
+        drawOverlay('ПОНТЫ СЪЕЛИ БЮДЖЕТ', message, 'SPACE или клик - реванш');
+      }
+    }
+
+    function drawHud() {
+      ctx.fillStyle = 'rgba(255, 248, 231, .92)';
+      ctx.fillRect(0, 0, W, 86);
+      ctx.fillStyle = '#17110b';
+      ctx.font = '900 24px Arial';
+      ctx.fillText('Морат: Казанский капитал', 28, 32);
+      ctx.font = '800 16px Arial';
+      ctx.fillStyle = '#8a5a12';
+      ctx.fillText('деньги любят сабыр и таблицу расходов', 28, 58);
+
+      ctx.fillStyle = '#14613f';
+      ctx.font = '900 21px Arial';
+      ctx.fillText(`Капитал: ${Math.floor(money).toLocaleString('ru-RU')} / ${target.toLocaleString('ru-RU')} ₽`, 590, 31);
+      ctx.fillStyle = '#a92722';
+      ctx.fillText(`Сабыр: ${Math.round(sabyr)}%`, 590, 58);
+      ctx.fillStyle = '#17110b';
+      ctx.fillText(`Время: ${Math.ceil(timeLeft)}`, 1040, 31);
+      ctx.fillText(`Комбо: x${combo}`, 1040, 58);
+
+      ctx.strokeStyle = '#fff8e7';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(28, 98, 430, 16);
+      ctx.fillStyle = '#d6a73a';
+      ctx.fillRect(28, 98, 430, 16);
+      ctx.fillStyle = '#14613f';
+      ctx.fillRect(28, 98, 430 * (money / target), 16);
+    }
+
+    function drawItem(it) {
+      const y = it.y + Math.sin(it.bob) * 5;
+      ctx.fillStyle = 'rgba(0, 0, 0, .42)';
+      ctx.beginPath();
+      ctx.arc(it.x + 4, y + 5, it.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = it.color;
+      ctx.beginPath();
+      ctx.arc(it.x, y, it.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#17110b';
+      ctx.font = '900 21px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(it.label, it.x, y + 1);
+    }
+
+    function drawEnemy(e) {
+      ctx.fillStyle = 'rgba(0, 0, 0, .5)';
+      ctx.beginPath();
+      ctx.arc(e.x + 4, e.y + 5, e.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = e.color;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '900 23px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(e.label, e.x, e.y);
+      ctx.font = '800 13px Arial';
+      ctx.fillText(e.name, e.x, e.y + 36);
+    }
+
+    function drawPlayer() {
+      const x = player.x;
+      const y = player.y;
+      ctx.fillStyle = 'rgba(0, 0, 0, .5)';
+      ctx.beginPath();
+      ctx.ellipse(x, y + 48, 45, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f0bd83';
+      ctx.beginPath();
+      ctx.arc(x, y - 20, 31, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#17110b';
+      ctx.beginPath();
+      ctx.arc(x - 11, y - 23, 7, 0, Math.PI * 2);
+      ctx.arc(x + 11, y - 23, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(x - 17, y - 6, 34, 5);
+
+      ctx.fillStyle = '#fff';
+      roundedRect(x - 36, y + 4, 72, 62, 8);
+      ctx.fill();
+      ctx.fillStyle = '#12254a';
+      ctx.fillRect(x - 36, y + 64, 72, 25);
+      ctx.fillStyle = '#d6a73a';
+      ctx.beginPath();
+      ctx.arc(x, y + 38, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff8e7';
+      ctx.font = '900 20px Georgia';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('B', x, y + 39);
+    }
+
+    function drawPopup(p) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.font = '900 22px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.restore();
+    }
+
+    function drawMessage() {
+      ctx.fillStyle = 'rgba(255, 248, 231, .92)';
+      roundedRect(26, H - 72, W - 52, 50, 8);
+      ctx.fill();
+      ctx.fillStyle = '#17110b';
+      ctx.font = '800 19px Arial';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(message, 45, H - 47);
+    }
+
+    function drawOverlay(title, body, button) {
+      ctx.fillStyle = 'rgba(0, 0, 0, .72)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff8e7';
+      roundedRect(220, 145, 840, 440, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#17110b';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#17110b';
+      ctx.font = '900 54px Arial';
+      ctx.fillText(title, W / 2, 220);
+      ctx.fillStyle = '#8a5a12';
+      ctx.font = '800 24px Arial';
+      wrapText(body, W / 2, 315, 690, 34);
+
+      ctx.fillStyle = '#d6a73a';
+      roundedRect(440, 470, 400, 64, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#17110b';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#17110b';
+      ctx.font = '900 23px Arial';
+      ctx.fillText(button, W / 2, 502);
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      let line = '';
+      let yy = y;
+      for (const word of words) {
+        const test = line ? `${line} ${word}` : word;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          ctx.fillText(line, x, yy);
+          line = word;
+          yy += lineHeight;
+        } else {
+          line = test;
+        }
+      }
+      ctx.fillText(line, x, yy);
+    }
+
+    function loop(now) {
+      const dt = Math.min(.033, (now - last) / 1000);
+      last = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    addEventListener('keydown', (event) => {
+      keys.add(event.code);
+      if (event.code === 'Space') {
+        event.preventDefault();
+        startOrRestart();
+      }
+    });
+
+    addEventListener('keyup', (event) => keys.delete(event.code));
+    canvas.addEventListener('pointerdown', startOrRestart);
+
+    for (const button of document.querySelectorAll('[data-key]')) {
+      const code = button.dataset.key === ' ' ? 'Space' : button.dataset.key;
+      button.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        keys.add(code);
+        if (code === 'Space') startOrRestart();
+      });
+      button.addEventListener('pointerup', () => keys.delete(code));
+      button.addEventListener('pointercancel', () => keys.delete(code));
+      button.addEventListener('pointerleave', () => keys.delete(code));
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
